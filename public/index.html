@@ -1877,68 +1877,71 @@ function getCustomers() {
     }
 
     // ========== PRODUCTS MODULE (PRODUCT + PRICEHIST) ==========
-    const DEFAULT_PRODUCTS = [
-      { prodCode: 'P-001', description: 'Industrial Widget A', unit: 'pcs', isDeleted: false, stamp: 'CREATED system 2026-10-01 9:00 AM' },
-      { prodCode: 'P-002', description: 'Steel Bracket Heavy', unit: 'pcs', isDeleted: false, stamp: 'CREATED system 2026-10-02 10:00 AM' },
-      { prodCode: 'P-003', description: 'Lubricant Oil 5L', unit: 'can', isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { prodCode: 'P-004', description: 'Safety Gloves XL', unit: 'pair', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-      { prodCode: 'P-005', description: 'Copper Wire 2.5mm', unit: 'meter', isDeleted: false, stamp: 'CREATED system 2026-10-05 3:00 PM' },
-    ];
-
-    const DEFAULT_PRICES = [
-      { effDate: '2026-01-01', prodCode: 'P-001', unitPrice: 12.50, isDeleted: false, stamp: 'CREATED system 2026-01-01 8:00 AM' },
-      { effDate: '2026-06-01', prodCode: 'P-001', unitPrice: 13.75, isDeleted: false, stamp: 'CREATED system 2026-06-01 8:00 AM' },
-      { effDate: '2026-01-15', prodCode: 'P-002', unitPrice: 45.00, isDeleted: false, stamp: 'CREATED system 2026-01-15 9:00 AM' },
-      { effDate: '2026-03-01', prodCode: 'P-002', unitPrice: 48.50, isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { effDate: '2026-02-01', prodCode: 'P-003', unitPrice: 28.00, isDeleted: false, stamp: 'CREATED system 2026-02-01 10:00 AM' },
-      { effDate: '2026-04-01', prodCode: 'P-004', unitPrice: 8.50, isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-      { effDate: '2026-05-01', prodCode: 'P-005', unitPrice: 2.15, isDeleted: false, stamp: 'CREATED system 2026-05-01 11:00 AM' },
-      { effDate: '2026-09-01', prodCode: 'P-005', unitPrice: 2.35, isDeleted: false, stamp: 'CREATED system 2026-09-01 11:00 AM' },
-    ];
-
-    let memoryProducts = null;
-    let memoryPrices = null;
+    let productsCache = [];
+    let pricesCache = [];
+    let productsLoaded = false;
     let productFilter = 'active';
     let productSearch = '';
     let selectedProdCode = null;
     let priceFilter = 'active';
 
-    function getProducts() {
-      try {
-        const stored = localStorage.getItem('hope_erp_products_v1');
-        if (stored) return JSON.parse(stored);
-        localStorage.setItem('hope_erp_products_v1', JSON.stringify(DEFAULT_PRODUCTS));
-        return [...DEFAULT_PRODUCTS];
-      } catch (e) {
-        if (!memoryProducts) memoryProducts = [...DEFAULT_PRODUCTS];
-        return memoryProducts;
-      }
+    function mapProductRow(r) {
+      return {
+        prodCode: r.prodcode,
+        description: r.description || '',
+        unit: r.unit || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
     }
-    function saveProducts(list) {
-      try { localStorage.setItem('hope_erp_products_v1', JSON.stringify(list)); }
-      catch (e) { memoryProducts = list; }
+
+    function mapPriceRow(r) {
+      return {
+        effDate: r.effdate,
+        prodCode: r.prodcode,
+        unitPrice: parseFloat(r.unitprice || 0),
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function getProducts() {
+      return productsCache;
     }
 
     function getPrices() {
-      try {
-        const stored = localStorage.getItem('hope_erp_prices_v1');
-        if (stored) return JSON.parse(stored);
-        localStorage.setItem('hope_erp_prices_v1', JSON.stringify(DEFAULT_PRICES));
-        return [...DEFAULT_PRICES];
-      } catch (e) {
-        if (!memoryPrices) memoryPrices = [...DEFAULT_PRICES];
-        return memoryPrices;
-      }
+      return pricesCache;
     }
-    function savePrices(list) {
-      try { localStorage.setItem('hope_erp_prices_v1', JSON.stringify(list)); }
-      catch (e) { memoryPrices = list; }
+
+    async function loadProductsAndPricesFromDB() {
+      try {
+        const [prodRes, priceRes] = await Promise.all([
+          fetch('/api/products'),
+          fetch('/api/prices')
+        ]);
+        if (prodRes.ok) {
+          const prodRows = await prodRes.json();
+          productsCache = prodRows.map(mapProductRow);
+        }
+        if (priceRes.ok) {
+          const priceRows = await priceRes.json();
+          pricesCache = priceRows.map(mapPriceRow);
+        }
+        productsLoaded = true;
+      } catch (err) {
+        console.error('Failed to load products/prices from PostgreSQL:', err);
+      }
     }
 
     function priceKey(p) { return p.prodCode + '|' + p.effDate; }
 
-    function renderProducts() {
+    async function renderProducts() {
       const area = document.getElementById('contentArea');
+      if (!productsLoaded) {
+        area.innerHTML = `<div class="empty-state">Loading products from database...</div>`;
+        await loadProductsAndPricesFromDB();
+      }
+
       const role = currentUser.role;
       const canRestore = role === 'superadmin' || role === 'admin';
       const canSeeDeleted = canRestore;
@@ -1962,7 +1965,6 @@ function getCustomers() {
       const totalActive = getProducts().filter(p => !p.isDeleted).length;
       const totalDeleted = getProducts().filter(p => p.isDeleted).length;
 
-      // Latest active price per product (for quick view column)
       const allPrices = getPrices().filter(pr => !pr.isDeleted);
       function latestPrice(code) {
         const ps = allPrices.filter(pr => pr.prodCode === code).sort((a, b) => b.effDate.localeCompare(a.effDate));
@@ -2115,7 +2117,6 @@ function getCustomers() {
           <button class="filter-tab ${priceFilter === 'all' ? 'active' : ''}" onclick="setPriceFilter('all')">All</button>
         </div>` : '';
 
-      // Update table header based on role
       const histTable = document.querySelector('#priceHistModal .data-table thead tr');
       if (histTable) {
         histTable.innerHTML = canSeeDeleted
@@ -2165,7 +2166,7 @@ function getCustomers() {
       document.getElementById('productModal').classList.remove('active');
       document.body.style.overflow = '';
     }
-    function saveProduct(e) {
+    async function saveProduct(e) {
       e.preventDefault();
       const errorEl = document.getElementById('productError');
       errorEl.classList.remove('show');
@@ -2178,43 +2179,78 @@ function getCustomers() {
         errorEl.classList.add('show');
         return;
       }
-      const list = getProducts();
-      if (editCode) {
-        const idx = list.findIndex(p => p.prodCode === editCode);
-        if (idx < 0) return;
-        list[idx] = { ...list[idx], description, unit, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(p => p.prodCode.toLowerCase() === prodCode.toLowerCase())) {
-          errorEl.textContent = 'Product Code already exists.';
+
+      try {
+        const url = editCode
+          ? `/api/products/${encodeURIComponent(editCode)}`
+          : '/api/products';
+        const method = editCode ? 'PUT' : 'POST';
+        const stamp = makeStamp(editCode ? 'EDITED' : 'CREATED');
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prodcode: prodCode,
+            description,
+            unit,
+            stamp,
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errorEl.textContent = data.error || 'Failed to save product.';
           errorEl.classList.add('show');
           return;
         }
-        list.push({ prodCode, description, unit, isDeleted: false, stamp: makeStamp('CREATED') });
+
+        await loadProductsAndPricesFromDB();
+        closeProductModal();
+        renderProducts();
+      } catch (err) {
+        errorEl.textContent = 'Server error while saving product.';
+        errorEl.classList.add('show');
       }
-      saveProducts(list);
-      closeProductModal();
-      renderProducts();
     }
-    function softDeleteProduct(code) {
+    async function softDeleteProduct(code) {
       if (!confirm('Mark this product as inactive? Related prices stay in history.')) return;
-      const list = getProducts();
-      const idx = list.findIndex(p => p.prodCode === code);
-      if (idx < 0) return;
-      list[idx].isDeleted = true;
-      list[idx].stamp = makeStamp('DELETED');
-      saveProducts(list);
-      if (selectedProdCode === code) selectedProdCode = null;
-      renderProducts();
+      try {
+        const res = await fetch(`/api/products/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadProductsAndPricesFromDB();
+        if (selectedProdCode === code) selectedProdCode = null;
+        renderProducts();
+      } catch (err) {
+        console.error('Failed to delete product:', err);
+      }
     }
-    function restoreProduct(code) {
+    async function restoreProduct(code) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getProducts();
-      const idx = list.findIndex(p => p.prodCode === code);
-      if (idx < 0) return;
-      list[idx].isDeleted = false;
-      list[idx].stamp = makeStamp('RESTORED');
-      saveProducts(list);
-      renderProducts();
+      try {
+        const res = await fetch(`/api/products/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadProductsAndPricesFromDB();
+        renderProducts();
+      } catch (err) {
+        console.error('Failed to restore product:', err);
+      }
     }
 
     // --- Price History CRUD ---
@@ -2250,7 +2286,7 @@ function getCustomers() {
       document.getElementById('priceModal').classList.remove('active');
       document.body.style.overflow = '';
     }
-    function savePrice(e) {
+    async function savePrice(e) {
       e.preventDefault();
       const errorEl = document.getElementById('priceError');
       errorEl.classList.remove('show');
@@ -2263,46 +2299,81 @@ function getCustomers() {
         errorEl.classList.add('show');
         return;
       }
-      const list = getPrices();
-      if (editKey) {
-        const idx = list.findIndex(p => priceKey(p) === editKey);
-        if (idx < 0) return;
-        list[idx] = { ...list[idx], unitPrice, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(p => p.prodCode === prodCode && p.effDate === effDate && !p.isDeleted)) {
-          errorEl.textContent = 'A price for this product and effective date already exists.';
+
+      try {
+        const url = editKey
+          ? `/api/prices/${encodeURIComponent(prodCode)}/${encodeURIComponent(effDate)}`
+          : '/api/prices';
+        const method = editKey ? 'PUT' : 'POST';
+        const stamp = makeStamp(editKey ? 'EDITED' : 'CREATED');
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prodcode: prodCode,
+            effdate: effDate,
+            unitprice: unitPrice,
+            stamp,
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errorEl.textContent = data.error || 'Failed to save price.';
           errorEl.classList.add('show');
           return;
         }
-        list.push({ effDate, prodCode, unitPrice, isDeleted: false, stamp: makeStamp('CREATED') });
+
+        await loadProductsAndPricesFromDB();
+        closePriceModal();
+        selectedProdCode = prodCode;
+        renderPriceHistoryContent();
+        renderProducts();
+      } catch (err) {
+        errorEl.textContent = 'Server error while saving price.';
+        errorEl.classList.add('show');
       }
-      savePrices(list);
-      closePriceModal();
-      selectedProdCode = prodCode;
-      renderPriceHistoryContent();
-      renderProducts();
     }
-    function softDeletePrice(prodCode, effDate) {
+    async function softDeletePrice(prodCode, effDate) {
       if (!confirm('Mark this price entry as inactive?')) return;
-      const list = getPrices();
-      const idx = list.findIndex(p => p.prodCode === prodCode && p.effDate === effDate);
-      if (idx < 0) return;
-      list[idx].isDeleted = true;
-      list[idx].stamp = makeStamp('DELETED');
-      savePrices(list);
-      renderPriceHistoryContent();
-      renderProducts();
+      try {
+        const res = await fetch(`/api/prices/${encodeURIComponent(prodCode)}/${encodeURIComponent(effDate)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadProductsAndPricesFromDB();
+        renderPriceHistoryContent();
+        renderProducts();
+      } catch (err) {
+        console.error('Failed to delete price:', err);
+      }
     }
-    function restorePrice(prodCode, effDate) {
+    async function restorePrice(prodCode, effDate) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getPrices();
-      const idx = list.findIndex(p => p.prodCode === prodCode && p.effDate === effDate);
-      if (idx < 0) return;
-      list[idx].isDeleted = false;
-      list[idx].stamp = makeStamp('RESTORED');
-      savePrices(list);
-      renderPriceHistoryContent();
-      renderProducts();
+      try {
+        const res = await fetch(`/api/prices/${encodeURIComponent(prodCode)}/${encodeURIComponent(effDate)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadProductsAndPricesFromDB();
+        renderPriceHistoryContent();
+        renderProducts();
+      } catch (err) {
+        console.error('Failed to restore price:', err);
+      }
     }
 
     // Close product/price modals on Escape / overlay
@@ -2325,67 +2396,92 @@ function getCustomers() {
 
     // ========== HUMAN RESOURCES MODULE ==========
     // EMPLOYEE, JOBHISTORY, JOB, DEPARTMENT
-    const DEFAULT_JOBS = [
-      { jobCode: 'J-001', jobDesc: 'Software Engineer', isDeleted: false, stamp: 'CREATED system 2026-01-01 9:00 AM' },
-      { jobCode: 'J-002', jobDesc: 'Sales Manager', isDeleted: false, stamp: 'CREATED system 2026-01-01 9:00 AM' },
-      { jobCode: 'J-003', jobDesc: 'HR Specialist', isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { jobCode: 'J-004', jobDesc: 'Accountant', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
-    const DEFAULT_DEPTS = [
-      { deptCode: 'D-001', deptName: 'Engineering', isDeleted: false, stamp: 'CREATED system 2026-01-01 9:00 AM' },
-      { deptCode: 'D-002', deptName: 'Sales', isDeleted: false, stamp: 'CREATED system 2026-01-01 9:00 AM' },
-      { deptCode: 'D-003', deptName: 'Human Resources', isDeleted: false, stamp: 'CREATED system 2026-01-01 9:00 AM' },
-      { deptCode: 'D-004', deptName: 'Finance', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
-    const DEFAULT_EMPLOYEES = [
-      { empNo: 'E-001', lastName: 'Santos', firstName: 'Maria', gender: 'F', birthDate: '1990-05-12', hireDate: '2020-03-01', sepDate: '', isDeleted: false, stamp: 'CREATED system 2026-01-15 10:00 AM' },
-      { empNo: 'E-002', lastName: 'Reyes', firstName: 'Juan', gender: 'M', birthDate: '1988-11-03', hireDate: '2019-07-15', sepDate: '', isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { empNo: 'E-003', lastName: 'Cruz', firstName: 'Ana', gender: 'F', birthDate: '1995-02-20', hireDate: '2021-01-10', sepDate: '', isDeleted: false, stamp: 'CREATED system 2026-02-01 9:00 AM' },
-      { empNo: 'E-004', lastName: 'Garcia', firstName: 'Pedro', gender: 'M', birthDate: '1985-08-30', hireDate: '2018-05-01', sepDate: '2025-12-31', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
-    const DEFAULT_JOBHIST = [
-      { empNo: 'E-001', jobCode: 'J-001', effDate: '2020-03-01', salary: 45000, deptCode: 'D-001', isDeleted: false, stamp: 'CREATED system 2020-03-01 9:00 AM' },
-      { empNo: 'E-001', jobCode: 'J-001', effDate: '2023-01-01', salary: 52000, deptCode: 'D-001', isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { empNo: 'E-002', jobCode: 'J-002', effDate: '2019-07-15', salary: 55000, deptCode: 'D-002', isDeleted: false, stamp: 'CREATED system 2019-07-15 9:00 AM' },
-      { empNo: 'E-003', jobCode: 'J-003', effDate: '2021-01-10', salary: 38000, deptCode: 'D-003', isDeleted: false, stamp: 'CREATED system 2021-01-10 9:00 AM' },
-      { empNo: 'E-004', jobCode: 'J-004', effDate: '2018-05-01', salary: 42000, deptCode: 'D-004', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
+    let jobsCache = [];
+    let deptsCache = [];
+    let empsCache = [];
+    let jhCache = [];
+    let hrLoaded = false;
 
-    let memoryJobs = null, memoryDepts = null, memoryEmps = null, memoryJH = null;
     let hrTab = 'employees'; // employees | jobs | departments
     let empFilter = 'active', jobFilter = 'active', deptFilter = 'active', jhFilter = 'active';
     let empSearch = '', jobSearch = '', deptSearch = '';
     let selectedEmpNo = null;
 
-    function storeGet(key, def, memRef) {
+    function mapJobRow(r) {
+      return {
+        jobCode: r.jobcode,
+        jobDesc: r.jobdesc || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function mapDeptRow(r) {
+      return {
+        deptCode: r.deptcode,
+        deptName: r.deptname || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function mapEmpRow(r) {
+      return {
+        empNo: r.empno,
+        lastName: r.lastname || '',
+        firstName: r.firstname || '',
+        gender: (r.gender || 'M').trim(),
+        birthDate: r.birthdate || '',
+        hireDate: r.hiredate || '',
+        sepDate: r.sepdate || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function mapJhRow(r) {
+      return {
+        empNo: r.empno,
+        jobCode: r.jobcode,
+        effDate: r.effdate || '',
+        salary: parseFloat(r.salary || 0),
+        deptCode: r.deptcode || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function getJobs() { return jobsCache; }
+    function getDepts() { return deptsCache; }
+    function getEmployees() { return empsCache; }
+    function getJobHist() { return jhCache; }
+
+    async function loadHRFromDB() {
       try {
-        const s = localStorage.getItem(key);
-        if (s) return JSON.parse(s);
-        localStorage.setItem(key, JSON.stringify(def));
-        return [...def];
-      } catch (e) {
-        if (!memRef.v) memRef.v = [...def];
-        return memRef.v;
+        const [jobRes, deptRes, empRes, jhRes] = await Promise.all([
+          fetch('/api/jobs'),
+          fetch('/api/departments'),
+          fetch('/api/employees'),
+          fetch('/api/jobhistory')
+        ]);
+        if (jobRes.ok) jobsCache = (await jobRes.json()).map(mapJobRow);
+        if (deptRes.ok) deptsCache = (await deptRes.json()).map(mapDeptRow);
+        if (empRes.ok) empsCache = (await empRes.json()).map(mapEmpRow);
+        if (jhRes.ok) jhCache = (await jhRes.json()).map(mapJhRow);
+        hrLoaded = true;
+      } catch (err) {
+        console.error('Failed to load HR data from PostgreSQL:', err);
       }
     }
-    function storeSet(key, list, memRef) {
-      try { localStorage.setItem(key, JSON.stringify(list)); }
-      catch (e) { memRef.v = list; }
-    }
-    const _mJ = {}, _mD = {}, _mE = {}, _mH = {};
-    function getJobs() { return storeGet('hope_erp_jobs_v1', DEFAULT_JOBS, _mJ); }
-    function saveJobs(l) { storeSet('hope_erp_jobs_v1', l, _mJ); }
-    function getDepts() { return storeGet('hope_erp_depts_v1', DEFAULT_DEPTS, _mD); }
-    function saveDepts(l) { storeSet('hope_erp_depts_v1', l, _mD); }
-    function getEmployees() { return storeGet('hope_erp_emps_v1', DEFAULT_EMPLOYEES, _mE); }
-    function saveEmployees(l) { storeSet('hope_erp_emps_v1', l, _mE); }
-    function getJobHist() { return storeGet('hope_erp_jh_v1', DEFAULT_JOBHIST, _mH); }
-    function saveJobHist(l) { storeSet('hope_erp_jh_v1', l, _mH); }
 
     function jhKey(h) { return h.empNo + '|' + h.jobCode + '|' + h.effDate; }
 
-    function renderHR() {
+    async function renderHR() {
       const area = document.getElementById('contentArea');
+      if (!hrLoaded) {
+        area.innerHTML = `<div class="empty-state">Loading HR records from database...</div>`;
+        await loadHRFromDB();
+      }
       const tabs = `
         <div class="filter-tabs" style="margin-bottom:20px;">
           <button class="filter-tab ${hrTab==='employees'?'active':''}" onclick="hrTab='employees';renderHR()">Employees</button>
@@ -2415,26 +2511,23 @@ function getCustomers() {
       const tA = getEmployees().filter(e => !e.isDeleted).length;
       const tD = getEmployees().filter(e => e.isDeleted).length;
       const tAll = getEmployees().length;
-      const colCount = canSeeDeleted ? 9 : 7;
 
-      let rows = list.length === 0
-        ? `<tr><td colspan="${colCount}"><div class="empty-state">No employees found.</div></td></tr>`
-        : list.map(e => {
-            let actions = e.isDeleted
-              ? (canRestore ? `<button class="btn-restore" onclick="restoreEmp('${e.empNo}')">Restore</button>` : '—')
-              : `<button class="btn-edit" onclick="openJobHistory('${e.empNo}')">History</button>
-                 <button class="btn-edit" onclick="openEditEmp('${e.empNo}')">Edit</button>
-                 <button class="btn-del" onclick="softDeleteEmp('${e.empNo}')">Delete</button>`;
-            const adminCols = canSeeDeleted ? `
-              <td>${e.isDeleted ? '<span class="badge badge-deleted">Inactive</span>' : '<span class="badge badge-active">Active</span>'}</td>
-              <td><div class="stamp-text">${e.stamp||'—'}</div></td>` : '';
-            return `<tr class="${e.isDeleted?'deleted-row':''}">
-              <td><strong>${e.empNo}</strong></td>
-              <td>${e.lastName}</td><td>${e.firstName}</td>
-              <td>${e.gender}</td><td>${e.birthDate}</td><td>${e.hireDate}</td>
-              <td>${e.sepDate || '—'}</td>${adminCols}
-              <td><div class="action-btns">${actions}</div></td></tr>`;
-          }).join('');
+      let rows = list.map(e => {
+        let actions = e.isDeleted
+          ? (canRestore ? `<button class="btn-restore" onclick="restoreEmp('${e.empNo}')">Restore</button>` : '—')
+          : `<button class="btn-edit" onclick="openJobHistory('${e.empNo}')">History</button>
+             <button class="btn-edit" onclick="openEditEmp('${e.empNo}')">Edit</button>
+             <button class="btn-del" onclick="softDeleteEmp('${e.empNo}')">Delete</button>`;
+        const adminCols = canSeeDeleted ? `
+          <td>${e.isDeleted ? '<span class="badge badge-deleted">Inactive</span>' : '<span class="badge badge-active">Active</span>'}</td>
+          <td><div class="stamp-text">${e.stamp||'—'}</div></td>` : '';
+        return `<tr class="${e.isDeleted?'deleted-row':''}">
+          <td><strong>${e.empNo}</strong></td>
+          <td>${e.lastName}</td><td>${e.firstName}</td>
+          <td>${e.gender}</td><td>${e.birthDate}</td><td>${e.hireDate}</td>
+          <td>${e.sepDate || '—'}</td>${adminCols}
+          <td><div class="action-btns">${actions}</div></td></tr>`;
+      }).join('');
 
       const filterTabs = canSeeDeleted ? `
         <div class="filter-tabs">
@@ -2447,7 +2540,6 @@ function getCustomers() {
         ? '<th>Emp No</th><th>Last Name</th><th>First Name</th><th>Gender</th><th>Birth Date</th><th>Hire Date</th><th>Sep Date</th><th>Status</th><th>Stamp</th><th>Actions</th>'
         : '<th>Emp No</th><th>Last Name</th><th>First Name</th><th>Gender</th><th>Birth Date</th><th>Hire Date</th><th>Sep Date</th><th>Actions</th>';
 
-      // fix colspan - admin has 10 cols
       const realCols = canSeeDeleted ? 10 : 8;
 
       return `
@@ -2493,7 +2585,7 @@ function getCustomers() {
       document.getElementById('empModal').classList.add('active'); document.body.style.overflow = 'hidden';
     }
     function closeEmpModal() { document.getElementById('empModal').classList.remove('active'); document.body.style.overflow = ''; }
-    function saveEmployee(ev) {
+    async function saveEmployee(ev) {
       ev.preventDefault();
       const err = document.getElementById('empError'); err.classList.remove('show');
       const editNo = document.getElementById('empEditNo').value;
@@ -2507,27 +2599,76 @@ function getCustomers() {
       if (!empNo || !firstName || !lastName || !birthDate || !hireDate) {
         err.textContent = 'Required fields missing.'; err.classList.add('show'); return;
       }
-      const list = getEmployees();
-      if (editNo) {
-        const i = list.findIndex(x => x.empNo === editNo); if (i < 0) return;
-        list[i] = { ...list[i], firstName, lastName, gender, birthDate, hireDate, sepDate, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(x => x.empNo.toLowerCase() === empNo.toLowerCase())) {
-          err.textContent = 'Employee No. already exists.'; err.classList.add('show'); return;
+
+      try {
+        const url = editNo ? `/api/employees/${encodeURIComponent(editNo)}` : '/api/employees';
+        const method = editNo ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            empno: empNo,
+            firstname: firstName,
+            lastname: lastName,
+            gender,
+            birthdate: birthDate,
+            hiredate: hireDate,
+            sepdate: sepDate,
+            stamp: makeStamp(editNo ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save employee.';
+          err.classList.add('show');
+          return;
         }
-        list.push({ empNo, firstName, lastName, gender, birthDate, hireDate, sepDate, isDeleted: false, stamp: makeStamp('CREATED') });
+        await loadHRFromDB();
+        closeEmpModal();
+        renderHR();
+      } catch (e) {
+        err.textContent = 'Server error while saving employee.';
+        err.classList.add('show');
       }
-      saveEmployees(list); closeEmpModal(); renderHR();
     }
-    function softDeleteEmp(no) {
+    async function softDeleteEmp(no) {
       if (!confirm('Mark this employee as inactive?')) return;
-      const list = getEmployees(); const i = list.findIndex(x => x.empNo === no); if (i < 0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveEmployees(list); renderHR();
+      try {
+        const res = await fetch(`/api/employees/${encodeURIComponent(no)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to delete employee:', e);
+      }
     }
-    function restoreEmp(no) {
+    async function restoreEmp(no) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getEmployees(); const i = list.findIndex(x => x.empNo === no); if (i < 0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveEmployees(list); renderHR();
+      try {
+        const res = await fetch(`/api/employees/${encodeURIComponent(no)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to restore employee:', e);
+      }
     }
 
     // ----- JOBS -----
@@ -2582,29 +2723,77 @@ function getCustomers() {
       document.getElementById('jobModal').classList.add('active'); document.body.style.overflow = 'hidden';
     }
     function closeJobModal() { document.getElementById('jobModal').classList.remove('active'); document.body.style.overflow = ''; }
-    function saveJob(ev) {
+    async function saveJob(ev) {
       ev.preventDefault(); const err = document.getElementById('jobError'); err.classList.remove('show');
       const edit = document.getElementById('jobEditCode').value;
       const jobCode = document.getElementById('jobCode').value.trim();
       const jobDesc = document.getElementById('jobDesc').value.trim();
       if (!jobCode || !jobDesc) { err.textContent = 'All fields required.'; err.classList.add('show'); return; }
-      const list = getJobs();
-      if (edit) { const i = list.findIndex(x => x.jobCode === edit); if (i>=0) list[i] = {...list[i], jobDesc, stamp: makeStamp('EDITED')}; }
-      else {
-        if (list.some(x => x.jobCode.toLowerCase() === jobCode.toLowerCase())) { err.textContent = 'Job Code exists.'; err.classList.add('show'); return; }
-        list.push({ jobCode, jobDesc, isDeleted: false, stamp: makeStamp('CREATED') });
+
+      try {
+        const url = edit ? `/api/jobs/${encodeURIComponent(edit)}` : '/api/jobs';
+        const method = edit ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jobcode: jobCode,
+            jobdesc: jobDesc,
+            stamp: makeStamp(edit ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save job.';
+          err.classList.add('show');
+          return;
+        }
+        await loadHRFromDB();
+        closeJobModal();
+        renderHR();
+      } catch (e) {
+        err.textContent = 'Server error while saving job.';
+        err.classList.add('show');
       }
-      saveJobs(list); closeJobModal(); renderHR();
     }
-    function softDeleteJob(code) {
+    async function softDeleteJob(code) {
       if (!confirm('Mark this job as inactive?')) return;
-      const list = getJobs(); const i = list.findIndex(x => x.jobCode === code); if (i<0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveJobs(list); renderHR();
+      try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to delete job:', e);
+      }
     }
-    function restoreJob(code) {
+    async function restoreJob(code) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getJobs(); const i = list.findIndex(x => x.jobCode === code); if (i<0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveJobs(list); renderHR();
+      try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to restore job:', e);
+      }
     }
 
     // ----- DEPARTMENTS -----
@@ -2622,7 +2811,8 @@ function getCustomers() {
         list = list.filter(d => d.deptCode.toLowerCase().includes(q) || d.deptName.toLowerCase().includes(q));
       }
       const tA = getDepts().filter(d => !d.isDeleted).length, tD = getDepts().filter(d => d.isDeleted).length, tAll = getDepts().length;
-      let rows = list.length === 0 ? `<tr><td colspan="5"><div class="empty-state">No departments found.</div></td></tr>`
+      const cols = canSeeDeleted ? 5 : 3;
+      let rows = list.length === 0 ? `<tr><td colspan="${cols}"><div class="empty-state">No departments found.</div></td></tr>`
         : list.map(d => {
             let actions = d.isDeleted
               ? (canRestore ? `<button class="btn-restore" onclick="restoreDept('${d.deptCode}')">Restore</button>` : '—')
@@ -2658,29 +2848,77 @@ function getCustomers() {
       document.getElementById('deptModal').classList.add('active'); document.body.style.overflow = 'hidden';
     }
     function closeDeptModal() { document.getElementById('deptModal').classList.remove('active'); document.body.style.overflow = ''; }
-    function saveDept(ev) {
+    async function saveDept(ev) {
       ev.preventDefault(); const err = document.getElementById('deptError'); err.classList.remove('show');
       const edit = document.getElementById('deptEditCode').value;
       const deptCode = document.getElementById('deptCode').value.trim();
       const deptName = document.getElementById('deptName').value.trim();
       if (!deptCode || !deptName) { err.textContent = 'All fields required.'; err.classList.add('show'); return; }
-      const list = getDepts();
-      if (edit) { const i = list.findIndex(x => x.deptCode === edit); if (i>=0) list[i] = {...list[i], deptName, stamp: makeStamp('EDITED')}; }
-      else {
-        if (list.some(x => x.deptCode.toLowerCase() === deptCode.toLowerCase())) { err.textContent = 'Dept Code exists.'; err.classList.add('show'); return; }
-        list.push({ deptCode, deptName, isDeleted: false, stamp: makeStamp('CREATED') });
+
+      try {
+        const url = edit ? `/api/departments/${encodeURIComponent(edit)}` : '/api/departments';
+        const method = edit ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deptcode: deptCode,
+            deptname: deptName,
+            stamp: makeStamp(edit ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save department.';
+          err.classList.add('show');
+          return;
+        }
+        await loadHRFromDB();
+        closeDeptModal();
+        renderHR();
+      } catch (e) {
+        err.textContent = 'Server error while saving department.';
+        err.classList.add('show');
       }
-      saveDepts(list); closeDeptModal(); renderHR();
     }
-    function softDeleteDept(code) {
+    async function softDeleteDept(code) {
       if (!confirm('Mark this department as inactive?')) return;
-      const list = getDepts(); const i = list.findIndex(x => x.deptCode === code); if (i<0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveDepts(list); renderHR();
+      try {
+        const res = await fetch(`/api/departments/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to delete department:', e);
+      }
     }
-    function restoreDept(code) {
+    async function restoreDept(code) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getDepts(); const i = list.findIndex(x => x.deptCode === code); if (i<0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveDepts(list); renderHR();
+      try {
+        const res = await fetch(`/api/departments/${encodeURIComponent(code)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderHR();
+      } catch (e) {
+        console.error('Failed to restore department:', e);
+      }
     }
 
     // ----- JOB HISTORY -----
@@ -2773,7 +3011,7 @@ function getCustomers() {
       document.getElementById('jhFormModal').classList.add('active');
     }
     function closeJhFormModal() { document.getElementById('jhFormModal').classList.remove('active'); }
-    function saveJobHistory(ev) {
+    async function saveJobHistory(ev) {
       ev.preventDefault();
       const err = document.getElementById('jhError'); err.classList.remove('show');
       const editKey = document.getElementById('jhEditKey').value;
@@ -2785,31 +3023,80 @@ function getCustomers() {
       if (!empNo || !effDate || isNaN(salary) || !jobCode || !deptCode) {
         err.textContent = 'All fields required.'; err.classList.add('show'); return;
       }
-      const list = getJobHist();
-      if (editKey) {
-        const i = list.findIndex(x => jhKey(x) === editKey); if (i < 0) return;
-        list[i] = { ...list[i], salary, jobCode, deptCode, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(x => x.empNo === empNo && x.jobCode === jobCode && x.effDate === effDate && !x.isDeleted)) {
-          err.textContent = 'This job history entry already exists.'; err.classList.add('show'); return;
+
+      try {
+        let url = '/api/jobhistory';
+        let method = 'POST';
+        if (editKey) {
+          const origJobCode = editKey.split('|')[1];
+          url = `/api/jobhistory/${encodeURIComponent(empNo)}/${encodeURIComponent(origJobCode)}/${encodeURIComponent(effDate)}`;
+          method = 'PUT';
         }
-        list.push({ empNo, jobCode, effDate, salary, deptCode, isDeleted: false, stamp: makeStamp('CREATED') });
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            empno: empNo,
+            jobcode: jobCode,
+            effdate: effDate,
+            salary,
+            deptcode: deptCode,
+            stamp: makeStamp(editKey ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save job history.';
+          err.classList.add('show');
+          return;
+        }
+        await loadHRFromDB();
+        closeJhFormModal();
+        renderJhListContent();
+      } catch (e) {
+        err.textContent = 'Server error while saving job history.';
+        err.classList.add('show');
       }
-      saveJobHist(list); closeJhFormModal(); renderJhListContent();
     }
-    function softDeleteJH(empNo, jobCode, effDate) {
+    async function softDeleteJH(empNo, jobCode, effDate) {
       if (!confirm('Mark this job history as inactive?')) return;
-      const list = getJobHist();
-      const i = list.findIndex(x => x.empNo === empNo && x.jobCode === jobCode && x.effDate === effDate);
-      if (i < 0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveJobHist(list); renderJhListContent();
+      try {
+        const res = await fetch(`/api/jobhistory/${encodeURIComponent(empNo)}/${encodeURIComponent(jobCode)}/${encodeURIComponent(effDate)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderJhListContent();
+      } catch (e) {
+        console.error('Failed to delete job history:', e);
+      }
     }
-    function restoreJH(empNo, jobCode, effDate) {
+    async function restoreJH(empNo, jobCode, effDate) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getJobHist();
-      const i = list.findIndex(x => x.empNo === empNo && x.jobCode === jobCode && x.effDate === effDate);
-      if (i < 0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveJobHist(list); renderJhListContent();
+      try {
+        const res = await fetch(`/api/jobhistory/${encodeURIComponent(empNo)}/${encodeURIComponent(jobCode)}/${encodeURIComponent(effDate)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadHRFromDB();
+        renderJhListContent();
+      } catch (e) {
+        console.error('Failed to restore job history:', e);
+      }
     }
 
     // HR modal close handlers
@@ -2824,29 +3111,64 @@ function getCustomers() {
     });
 
     // ========== SALES MODULE (SALES + SALESDETAIL) ==========
-    const DEFAULT_SALES = [
-      { transNo: 'T-001', salesDate: '2026-10-01', custNo: 'C-001', empNo: 'E-002', isDeleted: false, stamp: 'CREATED system 2026-10-01 10:00 AM' },
-      { transNo: 'T-002', salesDate: '2026-10-05', custNo: 'C-002', empNo: 'E-001', isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { transNo: 'T-003', salesDate: '2026-10-08', custNo: 'C-003', empNo: 'E-002', isDeleted: false, stamp: 'CREATED system 2026-10-08 2:00 PM' },
-      { transNo: 'T-004', salesDate: '2026-09-20', custNo: 'C-005', empNo: 'E-003', isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
-    const DEFAULT_SDETAILS = [
-      { transNo: 'T-001', prodCode: 'P-001', quantity: 10, isDeleted: false, stamp: 'CREATED system 2026-10-01 10:00 AM' },
-      { transNo: 'T-001', prodCode: 'P-002', quantity: 2, isDeleted: false, stamp: 'CREATED system 2026-10-01 10:00 AM' },
-      { transNo: 'T-002', prodCode: 'P-003', quantity: 5, isDeleted: false, stamp: 'EDITED user1 2026-10-13 1:01 PM' },
-      { transNo: 'T-003', prodCode: 'P-001', quantity: 20, isDeleted: false, stamp: 'CREATED system 2026-10-08 2:00 PM' },
-      { transNo: 'T-003', prodCode: 'P-005', quantity: 100, isDeleted: false, stamp: 'CREATED system 2026-10-08 2:00 PM' },
-      { transNo: 'T-004', prodCode: 'P-002', quantity: 1, isDeleted: true, stamp: 'DELETED user2 2026-10-13 1:01 PM' },
-    ];
-
-    let _mS = {}, _mSD = {};
+    let salesCache = [];
+    let sdetailsCache = [];
+    let salesLoaded = false;
     let salesFilter = 'active', salesSearch = '', selectedTransNo = null, sdFilter = 'active';
 
-    function getSales() { return storeGet('hope_erp_sales_v1', DEFAULT_SALES, _mS); }
-    function saveSales(l) { storeSet('hope_erp_sales_v1', l, _mS); }
-    function getSDetails() { return storeGet('hope_erp_sdetails_v1', DEFAULT_SDETAILS, _mSD); }
-    function saveSDetails(l) { storeSet('hope_erp_sdetails_v1', l, _mSD); }
+    function mapSaleRow(r) {
+      return {
+        transNo: r.transno,
+        salesDate: r.salesdate || '',
+        custNo: r.custno || '',
+        empNo: r.empno || '',
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function mapSDetailRow(r) {
+      return {
+        transNo: r.transno,
+        prodCode: r.prodcode,
+        quantity: parseFloat(r.quantity || 0),
+        isDeleted: Boolean(r.is_deleted),
+        stamp: r.stamp || ''
+      };
+    }
+
+    function getSales() { return salesCache; }
+    function getSDetails() { return sdetailsCache; }
     function sdKey(d) { return d.transNo + '|' + d.prodCode; }
+
+    async function loadSalesFromDB() {
+      try {
+        const tasks = [
+          fetch('/api/sales'),
+          fetch('/api/salesdetails')
+        ];
+        // Ensure dependent lookup caches (Customers, Products/Prices, HR Employees) are loaded
+        if (typeof loadCustomersFromDB === 'function' && (!customersCache || customersCache.length === 0)) {
+          tasks.push(loadCustomersFromDB());
+        }
+        if (typeof loadProductsAndPricesFromDB === 'function' && !productsLoaded) {
+          tasks.push(loadProductsAndPricesFromDB());
+        }
+        if (typeof loadHRFromDB === 'function' && !hrLoaded) {
+          tasks.push(loadHRFromDB());
+        }
+
+        const results = await Promise.all(tasks);
+        const salesRes = results[0];
+        const sdRes = results[1];
+
+        if (salesRes && salesRes.ok) salesCache = (await salesRes.json()).map(mapSaleRow);
+        if (sdRes && sdRes.ok) sdetailsCache = (await sdRes.json()).map(mapSDetailRow);
+        salesLoaded = true;
+      } catch (err) {
+        console.error('Failed to load sales data from PostgreSQL:', err);
+      }
+    }
 
     function latestUnitPrice(prodCode, asOfDate) {
       let prices = getPrices().filter(p => p.prodCode === prodCode && !p.isDeleted);
@@ -2855,8 +3177,13 @@ function getCustomers() {
       return prices.length ? Number(prices[0].unitPrice) : 0;
     }
 
-    function renderSales() {
+    async function renderSales() {
       const area = document.getElementById('contentArea');
+      if (!salesLoaded) {
+        area.innerHTML = `<div class="empty-state">Loading sales transactions from database...</div>`;
+        await loadSalesFromDB();
+      }
+
       const canSeeDeleted = currentUser.role === 'superadmin' || currentUser.role === 'admin';
       const canRestore = canSeeDeleted;
 
@@ -2876,7 +3203,6 @@ function getCustomers() {
       const custName = no => { const c = customers.find(x => x.custNo === no); return c ? c.custName : no; };
       const empName = no => { const e = employees.find(x => x.empNo === no); return e ? (e.firstName + ' ' + e.lastName) : no; };
 
-      // Compute line totals for display
       function saleTotal(transNo, salesDate) {
         const details = getSDetails().filter(d => d.transNo === transNo && !d.isDeleted);
         return details.reduce((sum, d) => sum + d.quantity * latestUnitPrice(d.prodCode, salesDate), 0);
@@ -2969,7 +3295,7 @@ function getCustomers() {
       document.getElementById('salesModal').classList.add('active'); document.body.style.overflow = 'hidden';
     }
     function closeSalesModal() { document.getElementById('salesModal').classList.remove('active'); document.body.style.overflow = ''; }
-    function saveSale(ev) {
+    async function saveSale(ev) {
       ev.preventDefault();
       const err = document.getElementById('salesError'); err.classList.remove('show');
       const editNo = document.getElementById('salesEditNo').value;
@@ -2980,27 +3306,73 @@ function getCustomers() {
       if (!transNo || !salesDate || !custNo || !empNo) {
         err.textContent = 'All fields are required.'; err.classList.add('show'); return;
       }
-      const list = getSales();
-      if (editNo) {
-        const i = list.findIndex(x => x.transNo === editNo); if (i < 0) return;
-        list[i] = { ...list[i], salesDate, custNo, empNo, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(x => x.transNo.toLowerCase() === transNo.toLowerCase())) {
-          err.textContent = 'Transaction No. already exists.'; err.classList.add('show'); return;
+
+      try {
+        const url = editNo ? `/api/sales/${encodeURIComponent(editNo)}` : '/api/sales';
+        const method = editNo ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transno: transNo,
+            salesdate: salesDate,
+            custno: custNo,
+            empno: empNo,
+            stamp: makeStamp(editNo ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save sale.';
+          err.classList.add('show');
+          return;
         }
-        list.push({ transNo, salesDate, custNo, empNo, isDeleted: false, stamp: makeStamp('CREATED') });
+        await loadSalesFromDB();
+        closeSalesModal();
+        renderSales();
+      } catch (e) {
+        err.textContent = 'Server error while saving sale.';
+        err.classList.add('show');
       }
-      saveSales(list); closeSalesModal(); renderSales();
     }
-    function softDeleteSale(transNo) {
+    async function softDeleteSale(transNo) {
       if (!confirm('Mark this sale as inactive? Line items remain in history.')) return;
-      const list = getSales(); const i = list.findIndex(x => x.transNo === transNo); if (i < 0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveSales(list); renderSales();
+      try {
+        const res = await fetch(`/api/sales/${encodeURIComponent(transNo)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadSalesFromDB();
+        renderSales();
+      } catch (e) {
+        console.error('Failed to delete sale:', e);
+      }
     }
-    function restoreSale(transNo) {
+    async function restoreSale(transNo) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getSales(); const i = list.findIndex(x => x.transNo === transNo); if (i < 0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveSales(list); renderSales();
+      try {
+        const res = await fetch(`/api/sales/${encodeURIComponent(transNo)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadSalesFromDB();
+        renderSales();
+      } catch (e) {
+        console.error('Failed to restore sale:', e);
+      }
     }
 
     // --- Sales Details ---
@@ -3110,7 +3482,7 @@ function getCustomers() {
       document.getElementById('sdFormModal').classList.add('active');
     }
     function closeSdFormModal() { document.getElementById('sdFormModal').classList.remove('active'); }
-    function saveSalesDetail(ev) {
+    async function saveSalesDetail(ev) {
       ev.preventDefault();
       const err = document.getElementById('sdError'); err.classList.remove('show');
       const editKey = document.getElementById('sdEditKey').value;
@@ -3120,31 +3492,77 @@ function getCustomers() {
       if (!transNo || !prodCode || !quantity || quantity < 1) {
         err.textContent = 'All fields required. Quantity must be at least 1.'; err.classList.add('show'); return;
       }
-      const list = getSDetails();
-      if (editKey) {
-        const i = list.findIndex(x => sdKey(x) === editKey); if (i < 0) return;
-        list[i] = { ...list[i], quantity, stamp: makeStamp('EDITED') };
-      } else {
-        if (list.some(x => x.transNo === transNo && x.prodCode === prodCode && !x.isDeleted)) {
-          err.textContent = 'This product is already on this sale. Edit the existing line.'; err.classList.add('show'); return;
+
+      try {
+        const url = editKey
+          ? `/api/salesdetails/${encodeURIComponent(transNo)}/${encodeURIComponent(prodCode)}`
+          : '/api/salesdetails';
+        const method = editKey ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transno: transNo,
+            prodcode: prodCode,
+            quantity,
+            stamp: makeStamp(editKey ? 'EDITED' : 'CREATED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          err.textContent = data.error || 'Failed to save line item.';
+          err.classList.add('show');
+          return;
         }
-        list.push({ transNo, prodCode, quantity, isDeleted: false, stamp: makeStamp('CREATED') });
+        await loadSalesFromDB();
+        closeSdFormModal();
+        renderSdListContent();
+        renderSales();
+      } catch (e) {
+        err.textContent = 'Server error while saving line item.';
+        err.classList.add('show');
       }
-      saveSDetails(list); closeSdFormModal(); renderSdListContent(); renderSales();
     }
-    function softDeleteSD(transNo, prodCode) {
+    async function softDeleteSD(transNo, prodCode) {
       if (!confirm('Mark this line item as inactive?')) return;
-      const list = getSDetails();
-      const i = list.findIndex(x => x.transNo === transNo && x.prodCode === prodCode); if (i < 0) return;
-      list[i].isDeleted = true; list[i].stamp = makeStamp('DELETED'); saveSDetails(list);
-      renderSdListContent(); renderSales();
+      try {
+        const res = await fetch(`/api/salesdetails/${encodeURIComponent(transNo)}/${encodeURIComponent(prodCode)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: true,
+            stamp: makeStamp('DELETED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadSalesFromDB();
+        renderSdListContent();
+        renderSales();
+      } catch (e) {
+        console.error('Failed to delete line item:', e);
+      }
     }
-    function restoreSD(transNo, prodCode) {
+    async function restoreSD(transNo, prodCode) {
       if (currentUser.role !== 'superadmin' && currentUser.role !== 'admin') return;
-      const list = getSDetails();
-      const i = list.findIndex(x => x.transNo === transNo && x.prodCode === prodCode); if (i < 0) return;
-      list[i].isDeleted = false; list[i].stamp = makeStamp('RESTORED'); saveSDetails(list);
-      renderSdListContent(); renderSales();
+      try {
+        const res = await fetch(`/api/salesdetails/${encodeURIComponent(transNo)}/${encodeURIComponent(prodCode)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_deleted: false,
+            stamp: makeStamp('RESTORED'),
+            actor_username: currentUser ? currentUser.username : 'system'
+          })
+        });
+        if (!res.ok) return;
+        await loadSalesFromDB();
+        renderSdListContent();
+        renderSales();
+      } catch (e) {
+        console.error('Failed to restore line item:', e);
+      }
     }
 
     document.addEventListener('keydown', (e) => {
@@ -3177,7 +3595,7 @@ function getCustomers() {
       });
     }
 
-    function renderReports() {
+    async function renderReports() {
       const area = document.getElementById('contentArea');
       const reports = [
         { id: 'topCustomers', label: 'Top Customers', perm: 'reports.topCustomers' },
@@ -3194,6 +3612,18 @@ function getCustomers() {
         return;
       }
       if (!reports.find(r => r.id === reportId)) reportId = reports[0].id;
+
+      // Ensure all PostgreSQL caches used by reports are loaded even if user opens Reports first
+      const needsLoad = !salesLoaded || !productsLoaded || !hrLoaded || !customersCache || customersCache.length === 0;
+      if (needsLoad) {
+        area.innerHTML = '<div class="empty-state">Loading report data from database...</div>';
+        const tasks = [];
+        if (!salesLoaded && typeof loadSalesFromDB === 'function') tasks.push(loadSalesFromDB());
+        if (!productsLoaded && typeof loadProductsAndPricesFromDB === 'function') tasks.push(loadProductsAndPricesFromDB());
+        if (!hrLoaded && typeof loadHRFromDB === 'function') tasks.push(loadHRFromDB());
+        if ((!customersCache || customersCache.length === 0) && typeof loadCustomersFromDB === 'function') tasks.push(loadCustomersFromDB());
+        await Promise.all(tasks);
+      }
 
       const tabs = `
         <div class="filter-tabs" style="margin-bottom:20px;flex-wrap:wrap;">
