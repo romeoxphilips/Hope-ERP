@@ -50,6 +50,6 @@ A full-stack Enterprise Resource Planning (ERP) web application built with **Nod
 ### 1. Clone the Repository & Install Dependencies
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/romeoxphilips/Hope-ERP
 cd hope-erp
 npm install
