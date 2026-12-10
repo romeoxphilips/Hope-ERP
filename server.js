@@ -3,6 +3,8 @@ const express = require('express');
 const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
 const path = require('path');
+const { OAuth2Client } = require('google-auth-library');
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 const app = express();
 app.use(express.json());
@@ -177,7 +179,112 @@ app.post('/api/login', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+// Expose Google Client ID safely to the frontend
+app.get('/api/config/google', (req, res) => {
+  res.json({ clientId: process.env.GOOGLE_CLIENT_ID || '' });
+});
 
+// Verify Google Sign-In ID token and sign3 in or register user
+app.post('/api/auth/google', async (req, res) => {
+  const { credential } = req.body;
+  if (!credential) {
+    return res.status(400).json({ error: 'Missing Google credential token.' });
+  }
+  if (!process.env.GOOGLE_CLIENT_ID) {
+    return res.status(500).json({ error: 'GOOGLE_CLIENT_ID is not configured on the server.' });
+  }
+
+  let payload;
+  try {
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID
+    });
+    payload = ticket.getPayload();
+  } catch (err) {
+    return res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
+  }
+
+  const email = (payload.email || '').trim().toLowerCase();
+  const fullName = (payload.name || email.split('@')[0]).trim();
+  if (!email) {
+    return res.status(400).json({ error: 'Google account did not provide an email address.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.username', $1, true)", [email]);
+
+    const existing = await client.query(
+      `SELECT user_id, username, full_name, role, status
+       FROM users
+       WHERE LOWER(username) = LOWER($1)`,
+      [email]
+    );
+
+    if (existing.rows.length === 0) {
+      const randomSecret = require('crypto').randomBytes(32).toString('hex');
+      const passwordHash = await bcrypt.hash(randomSecret, 10);
+
+      await client.query(
+        `INSERT INTO users (username, full_name, password_hash, role, status)
+         VALUES ($1, $2, $3, 'User', 'pending')`,
+        [email, fullName, passwordHash]
+      );
+      await client.query('COMMIT');
+      return res.status(201).json({
+        pending: true,
+        message: 'Google account registered! Your account is pending Superadmin/Admin approval.'
+      });
+    }
+
+    const user = existing.rows[0];
+    if (user.status === 'blocked') {
+      await client.query('COMMIT');
+      return res.status(403).json({ error: 'Your account has been blocked. Contact the Superadmin.' });
+    }
+    if (user.status === 'pending') {
+      await client.query('COMMIT');
+      return res.status(403).json({ error: 'Your account is still pending approval.' });
+    }
+    if (user.status === 'disapproved') {
+      await client.query('COMMIT');
+      return res.status(403).json({ error: 'Your registration request was disapproved.' });
+    }
+
+    // Load permissions matching /api/login (Superadmin gets all 36; others from userrights)
+    let allowedRights = [];
+    if (user.role === 'Superadmin') {
+      const allRightsRes = await client.query('SELECT right_code FROM rights');
+      allowedRights = allRightsRes.rows.map(r => r.right_code);
+    } else {
+      const rightsRes = await client.query(
+        'SELECT right_code FROM userrights WHERE user_id = $1 AND is_allowed = TRUE',
+        [user.user_id]
+      );
+      allowedRights = rightsRes.rows.map(r => r.right_code);
+    }
+
+    await client.query('COMMIT');
+    res.json({
+      message: 'Login successful',
+      user: {
+        user_id: user.user_id,
+        username: user.username,
+        full_name: user.full_name,
+        role: user.role,
+        status: user.status,
+        rights: allowedRights
+      }
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
+  }
+});
 // GET /api/users - List all users with their allowed rights array
 app.get('/api/users', async (req, res) => {
   try {
