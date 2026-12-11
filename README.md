@@ -70,10 +70,8 @@ Run `node server.js` and open http://localhost:3000.
 - Copy .env.example to .env and add your GOOGLE_CLIENT_ID and JWT_SECRET.
 - Always open http://localhost:3000 (not 127.0.0.1:3000) to match Google Cloud Console.
 
-## Product Unit Codes
-The PostgreSQL `unit_ck` constraint restricts product units to five lowercase codes:
-- `pc`: Piece
-- `ea`: Each
-- `mtr`: Meter
-- `pkg`: Package
-- `ltr`: Liter
+## Pre-Demo Verification Checklist
+1. Verify the PostgreSQL service is active on port `5432`.
+2. Confirm all 7 environment variables are present in `.env`.
+3. Start the backend server with `node server.js`.
+4. Open `http://localhost:3000` and test Google OAuth login.
