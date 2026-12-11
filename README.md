@@ -69,3 +69,11 @@ Run `node server.js` and open http://localhost:3000.
 ## Authentication (Google OAuth 2.0)
 - Copy .env.example to .env and add your GOOGLE_CLIENT_ID and JWT_SECRET.
 - Always open http://localhost:3000 (not 127.0.0.1:3000) to match Google Cloud Console.
+
+## Product Unit Codes
+The PostgreSQL `unit_ck` constraint restricts product units to five lowercase codes:
+- `pc`: Piece
+- `ea`: Each
+- `mtr`: Meter
+- `pkg`: Package
+- `ltr`: Liter
