@@ -1,2 +1,6 @@
 node_modules/
 .env
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+*.log
