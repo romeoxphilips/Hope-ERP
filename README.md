@@ -56,3 +56,8 @@ npm install
 
 ## Local Setup
 Run `node server.js` and open http://localhost:3000.
+
+## Database Setup (PostgreSQL)
+1. Ensure the PostgreSQL service is running on port `5432`.
+2. Create the database: `psql -U postgres -d postgres -c "CREATE DATABASE hopedb;"`
+3. Restore the schema and seed data: `psql -U postgres -d hopedb -f hopedb_backup.sql`
