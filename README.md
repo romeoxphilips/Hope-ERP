@@ -53,3 +53,6 @@ A full-stack Enterprise Resource Planning (ERP) web application built with **Nod
 git clone https://github.com/romeoxphilips/Hope-ERP
 cd hope-erp
 npm install
+
+## Local Setup
+Run `node server.js` and open http://localhost:3000.
