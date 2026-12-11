@@ -61,3 +61,11 @@ Run `node server.js` and open http://localhost:3000.
 1. Ensure the PostgreSQL service is running on port `5432`.
 2. Create the database: `psql -U postgres -d postgres -c "CREATE DATABASE hopedb;"`
 3. Restore the schema and seed data: `psql -U postgres -d hopedb -f hopedb_backup.sql`
+
+## Authentication (Google OAuth 2.0)
+- Copy `.env.example` to `.env` and supply a valid `GOOGLE_CLIENT_ID` and `JWT_SECRET`.
+- Always access the application at `http://localhost:3000` (rather than `127.0.0.1:3000`) so the origin matches the authorized JavaScript origin configured in Google Cloud Console.
+
+## Authentication (Google OAuth 2.0)
+- Copy .env.example to .env and add your GOOGLE_CLIENT_ID and JWT_SECRET.
+- Always open http://localhost:3000 (not 127.0.0.1:3000) to match Google Cloud Console.
